@@ -32,7 +32,7 @@ func (pg Area) CanDraw(s *State, _ time.Time) bool {
 	return ok
 }
 
-func (pg Area) Draw(c *image.RGBA, s *State, _ time.Time) error {
+func (pg Area) Draw(c *image.RGBA, s *State, f Frame) error {
 	pg.p.Text(c, image.Point{X: 0, Y: 5}, pg.name, color.RGBA{215, 0, 88, 255})
 
 	snap, ok := s.Sensors.Snapshot()
@@ -46,7 +46,8 @@ func (pg Area) Draw(c *image.RGBA, s *State, _ time.Time) error {
 
 	for i, sensor := range as.Sensors {
 		y := 12 + (i * 6)
-		pg.p.Text(c, image.Point{X: 0, Y: y}, fmt.Sprintf("%s %s%s", shortenSensorName(sensor.Name), sensor.State, sensor.Unit), sensorGradient.Color(i))
+		line := fmt.Sprintf("%s %s%s", shortenSensorName(sensor.Name), sensor.State, sensor.Unit)
+		pg.p.ScrollText(c, image.Point{X: 0, Y: y}, c.Bounds().Dx(), line, sensorGradient.Color(i), f.Elapsed)
 	}
 
 	return nil

@@ -28,22 +28,25 @@ func (pg NowPlaying) CanDraw(s *State, _ time.Time) bool {
 	return ok
 }
 
-func (pg NowPlaying) Draw(c *image.RGBA, s *State, _ time.Time) error {
+func (pg NowPlaying) Draw(c *image.RGBA, s *State, f Frame) error {
 	player, ok := playingPlayer(s)
 	if !ok {
 		return nil
 	}
 
-	pg.p.Text(c, image.Point{X: 0, Y: 5}, ">>"+truncateN(player.FriendlyName, 14), nowPlayingTitle)
+	w := c.Bounds().Dx()
+
+	pg.p.Text(c, image.Point{X: 0, Y: 5}, ">>", nowPlayingTitle)
+	pg.p.ScrollText(c, image.Point{X: 8, Y: 5}, w-8, player.FriendlyName, nowPlayingTitle, f.Elapsed)
 
 	if player.MediaArtist != "" {
-		pg.p.Text(c, image.Point{X: 0, Y: 12}, truncateN(player.MediaArtist, 16), mediaGradient.Color(0))
+		pg.p.ScrollText(c, image.Point{X: 0, Y: 12}, w, player.MediaArtist, mediaGradient.Color(0), f.Elapsed)
 	}
 	if player.MediaTitle != "" {
-		pg.p.Text(c, image.Point{X: 0, Y: 19}, truncateN(player.MediaTitle, 16), mediaGradient.Color(1))
+		pg.p.ScrollText(c, image.Point{X: 0, Y: 19}, w, player.MediaTitle, mediaGradient.Color(1), f.Elapsed)
 	}
 	if player.MediaAlbum != "" {
-		pg.p.Text(c, image.Point{X: 0, Y: 25}, truncateN(player.MediaAlbum, 16), mediaGradient.Color(2))
+		pg.p.ScrollText(c, image.Point{X: 0, Y: 25}, w, player.MediaAlbum, mediaGradient.Color(2), f.Elapsed)
 	}
 
 	return nil

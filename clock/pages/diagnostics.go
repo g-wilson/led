@@ -32,7 +32,8 @@ func (pg Diagnostics) CanDraw(s *State, now time.Time) bool {
 	return ok && status.Unhealthy(now)
 }
 
-func (pg Diagnostics) Draw(c *image.RGBA, s *State, now time.Time) error {
+func (pg Diagnostics) Draw(c *image.RGBA, s *State, f Frame) error {
+	now := f.Now
 	status, ok := s.Diagnostics.Snapshot()
 	if !ok {
 		return nil

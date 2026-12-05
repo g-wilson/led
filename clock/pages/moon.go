@@ -92,7 +92,8 @@ func (pg Moon) CanDraw(*State, time.Time) bool {
 	return true
 }
 
-func (pg Moon) Draw(c *image.RGBA, _ *State, now time.Time) error {
+func (pg Moon) Draw(c *image.RGBA, _ *State, f Frame) error {
+	now := f.Now
 	illum, waxing := moonPhaseIllumination(now)
 	name := moonPhaseName(illum, waxing)
 

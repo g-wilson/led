@@ -5,14 +5,6 @@ import (
 	"time"
 )
 
-func truncateN(s string, n int) string {
-	r := []rune(s)
-	if len(r) > n {
-		return string(r[:n])
-	}
-	return s
-}
-
 func formatShortDuration(d time.Duration) string {
 	if d < 0 {
 		return "0m"

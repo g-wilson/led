@@ -10,6 +10,7 @@ import (
 
 const (
 	OneFPS        = 1000
+	EightFPS      = 1000 / 8
 	TenFPS        = 1000 / 10
 	FifteenFPS    = 1000 / 15
 	TwentyFourFPS = 1000 / 24

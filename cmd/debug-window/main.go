@@ -47,7 +47,7 @@ func main() {
 			Min: image.Point{X: 0, Y: 0},
 			Max: image.Point{X: cfg.LEDCols, Y: cfg.LEDRows},
 		},
-		FrametimeMs: framestreamer.OneFPS,
+		FrametimeMs: framestreamer.EightFPS,
 		Renderer:    clockApp,
 	})
 
