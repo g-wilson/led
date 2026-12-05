@@ -4,8 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"sync"
 	"time"
+
+	"github.com/g-wilson/led/internal/clockstate"
 )
 
 const populateCacheTimeout = 15 * time.Second
@@ -34,13 +35,9 @@ type DayWeatherProvider interface {
 }
 
 type Agent struct {
-	ctx     context.Context
 	client  DayWeatherProvider
 	options AgentOptions
-
-	mu           sync.RWMutex
-	todayData    DayWeather
-	tomorrowData DayWeather
+	store   clockstate.Store[TwoDayWeather]
 }
 
 type AgentOptions struct {
@@ -49,66 +46,50 @@ type AgentOptions struct {
 	Refresh   int
 }
 
-func New(ctx context.Context, client DayWeatherProvider, options AgentOptions) (*Agent, error) {
+// New creates an Agent and starts polling in the background. The first fetch
+// happens immediately; Snapshot reports false until it succeeds.
+func New(ctx context.Context, client DayWeatherProvider, options AgentOptions) *Agent {
 	a := &Agent{
-		ctx:     ctx,
 		client:  client,
 		options: options,
 	}
 
-	err := a.populateCache()
-	if err != nil {
-		return nil, err
-	}
+	go a.run(ctx)
 
-	go func() {
-		ticker := time.NewTicker(time.Duration(options.Refresh) * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if err := a.populateCache(); err != nil {
-					log.Println(fmt.Errorf("error fetching weather: %w", err))
-				}
-			}
-		}
-	}()
-
-	return a, nil
+	return a
 }
 
-func (a *Agent) populateCache() (err error) {
+// Snapshot returns the latest forecast, or false before the first successful fetch.
+func (a *Agent) Snapshot() (TwoDayWeather, bool) {
+	return a.store.Snapshot()
+}
+
+func (a *Agent) run(ctx context.Context) {
+	a.refresh(ctx)
+
+	ticker := time.NewTicker(time.Duration(a.options.Refresh) * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			a.refresh(ctx)
+		}
+	}
+}
+
+func (a *Agent) refresh(ctx context.Context) {
 	log.Println("fetching weather")
 
-	ctx, cancel := context.WithTimeout(a.ctx, populateCacheTimeout)
+	ctx, cancel := context.WithTimeout(ctx, populateCacheTimeout)
 	defer cancel()
 
 	dw, err := a.client.GetTwoDayWeatherAtLocation(ctx, a.options.Latitude, a.options.Longitude)
 	if err != nil {
+		log.Println(fmt.Errorf("error fetching weather: %w", err))
 		return
 	}
 
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	a.todayData = dw.Today
-	a.tomorrowData = dw.Tomorrow
-
-	return
-}
-
-func (a *Agent) GetToday() DayWeather {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-
-	return a.todayData
-}
-
-func (a *Agent) GetTomorrow() DayWeather {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-
-	return a.tomorrowData
+	a.store.Set(dw)
 }

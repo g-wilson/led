@@ -1,10 +1,12 @@
-package clock
+package pages
 
 import (
 	"image"
 	"image/color"
 	"math"
 	"time"
+
+	"github.com/g-wilson/led/clock/gfx"
 
 	"github.com/soniakeys/meeus/v3/julian"
 	"github.com/soniakeys/meeus/v3/moonillum"
@@ -77,16 +79,27 @@ func drawMoonDisc(c *image.RGBA, centre image.Point, radius int, illum float64, 
 	}
 }
 
-var _ page = (*ClockRenderer)(nil).renderMoon
+// Moon shows the current moon phase. It needs no agent state.
+type Moon struct {
+	p *gfx.Painter
+}
 
-func (r *ClockRenderer) renderMoon(c *image.RGBA) error {
-	illum, waxing := moonPhaseIllumination(time.Now())
+func NewMoon(p *gfx.Painter) Moon {
+	return Moon{p: p}
+}
+
+func (pg Moon) CanDraw(*State, time.Time) bool {
+	return true
+}
+
+func (pg Moon) Draw(c *image.RGBA, _ *State, now time.Time) error {
+	illum, waxing := moonPhaseIllumination(now)
 	name := moonPhaseName(illum, waxing)
 
 	drawMoonDisc(c, image.Point{X: 32, Y: 16}, 9, illum, waxing)
 
 	centreX := 32 - (4*len(name))/2
-	r.addText(c, image.Point{X: centreX, Y: 26}, name, colourMoon)
+	pg.p.Text(c, image.Point{X: centreX, Y: 26}, name, colourMoon)
 
 	return nil
 }

@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"sync"
 	"time"
 
+	"github.com/g-wilson/led/internal/clockstate"
 	"github.com/g-wilson/led/internal/homeassistant"
 )
 
@@ -39,84 +39,97 @@ type StateProvider interface {
 	GetState(ctx context.Context, entityID string) (homeassistant.StateResponse, error)
 }
 
-// Agent polls a set of HA media player entities and caches their state.
-type Agent struct {
-	ctx       context.Context
-	client    StateProvider
-	entityIDs []string
-
-	mu      sync.RWMutex
-	players map[string]MediaPlayerState
+// Snapshot holds the latest state of every configured player, in config order.
+type Snapshot struct {
+	Players []MediaPlayerState
 }
 
-// New creates an Agent, performs an initial cache population, and starts the
-// background polling goroutine. Polling frequency is adaptive: faster while
-// something is playing, slower when idle.
+// Playing returns the first player, in config order, that is actively playing.
+func (s Snapshot) Playing() (MediaPlayerState, bool) {
+	for _, p := range s.Players {
+		if p.IsPlaying() {
+			return p, true
+		}
+	}
+	return MediaPlayerState{}, false
+}
+
+// Agent polls a set of HA media player entities and publishes their state.
+type Agent struct {
+	client    StateProvider
+	entityIDs []string
+	store     clockstate.Store[Snapshot]
+}
+
+// New creates an Agent and starts polling in the background. Polling is
+// adaptive: faster while something is playing, slower when idle.
 func New(ctx context.Context, client StateProvider, entityIDs []string) (*Agent, error) {
 	if len(entityIDs) == 0 {
 		return nil, fmt.Errorf("at least one entity ID is required")
 	}
 
 	a := &Agent{
-		ctx:       ctx,
 		client:    client,
 		entityIDs: entityIDs,
-		players:   make(map[string]MediaPlayerState),
 	}
 
-	a.populateCache()
-
-	go func() {
-		for {
-			interval := refreshIntervalIdle
-			if _, ok := a.GetPlayingPlayer(); ok {
-				interval = refreshIntervalPlaying
-			}
-			timer := time.NewTimer(interval)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return
-			case <-timer.C:
-				a.populateCache()
-			}
-		}
-	}()
+	go a.run(ctx)
 
 	return a, nil
 }
 
-func (a *Agent) populateCache() {
+// Snapshot returns the latest player states, or false before the first poll.
+func (a *Agent) Snapshot() (Snapshot, bool) {
+	return a.store.Snapshot()
+}
+
+func (a *Agent) run(ctx context.Context) {
+	for {
+		a.refresh(ctx)
+
+		interval := refreshIntervalIdle
+		if s, ok := a.store.Snapshot(); ok {
+			if _, playing := s.Playing(); playing {
+				interval = refreshIntervalPlaying
+			}
+		}
+
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+func (a *Agent) refresh(ctx context.Context) {
 	log.Println("fetching HA media players")
 
-	ctx, cancel := context.WithTimeout(a.ctx, populateCacheTimeout)
+	ctx, cancel := context.WithTimeout(ctx, populateCacheTimeout)
 	defer cancel()
 
+	prev, _ := a.store.Snapshot()
+	prevByID := make(map[string]MediaPlayerState, len(prev.Players))
+	for _, p := range prev.Players {
+		prevByID[p.EntityID] = p
+	}
+
+	players := make([]MediaPlayerState, 0, len(a.entityIDs))
 	for _, entityID := range a.entityIDs {
 		resp, err := a.client.GetState(ctx, entityID)
 		if err != nil {
 			log.Printf("error fetching HA media player %s: %v", entityID, err)
+			if p, ok := prevByID[entityID]; ok {
+				players = append(players, p)
+			}
 			continue
 		}
-
-		a.mu.Lock()
-		a.players[entityID] = toDomain(entityID, resp)
-		a.mu.Unlock()
+		players = append(players, toDomain(entityID, resp))
 	}
-}
 
-// GetPlayingPlayer returns the first configured entity that is actively playing,
-// in the order they were provided to New. Returns false if nothing is playing.
-func (a *Agent) GetPlayingPlayer() (MediaPlayerState, bool) {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-
-	for _, id := range a.entityIDs {
-		if p, ok := a.players[id]; ok && p.IsPlaying() {
-			return p, true
-		}
-	}
-	return MediaPlayerState{}, false
+	a.store.Set(Snapshot{Players: players})
 }
 
 func toDomain(entityID string, resp homeassistant.StateResponse) MediaPlayerState {

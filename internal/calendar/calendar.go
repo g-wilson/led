@@ -25,8 +25,6 @@ var f1ImageSource []byte
 
 var builtinImages map[string]image.Image
 
-var sortedEvents eventList
-
 type Event struct {
 	Name      string
 	Timestamp string
@@ -34,35 +32,35 @@ type Event struct {
 	Image     image.Image
 }
 
-func (e *Event) Until() time.Duration {
-	return time.Until(e.StartsAt)
+// Until returns how long remains before the event starts.
+func (e Event) Until(now time.Time) time.Duration {
+	return e.StartsAt.Sub(now)
 }
 
-type eventList []Event
+// Events is a list of events sorted by start time.
+type Events []Event
 
-func (s eventList) Len() int {
-	return len(s)
+// Next returns the first event that has not started yet.
+func (es Events) Next(now time.Time) (Event, bool) {
+	for _, e := range es {
+		if e.Until(now) >= 0 {
+			return e, true
+		}
+	}
+	return Event{}, false
 }
 
-func (s eventList) Swap(i, j int) {
-	s[i], s[j] = s[j], s[i]
-}
-
-func (s eventList) Less(i, j int) bool {
-	return s[i].StartsAt.Before(s[j].StartsAt)
-}
-
-// Load initialises the calendar. It parses the embedded default event files
-// and any additional YAML files provided in the files slice.
-func Load(files []string) error {
+// Load parses the embedded default event files and any additional YAML files
+// provided in the files slice, returning all events sorted by start time.
+func Load(files []string) (Events, error) {
 	f1Img, _, err := image.Decode(bytes.NewReader(f1ImageSource))
 	if err != nil {
-		return fmt.Errorf("calendar: failed to decode builtin f1 image: %w", err)
+		return nil, fmt.Errorf("calendar: failed to decode builtin f1 image: %w", err)
 	}
 
 	xmasImg, _, err := image.Decode(bytes.NewReader(xmasImageSource))
 	if err != nil {
-		return fmt.Errorf("calendar: failed to decode builtin xmastree image: %w", err)
+		return nil, fmt.Errorf("calendar: failed to decode builtin xmastree image: %w", err)
 	}
 
 	builtinImages = map[string]image.Image{
@@ -72,7 +70,7 @@ func Load(files []string) error {
 
 	defaults, err := loadYAMLBytes(calendars.EventsYAML, "")
 	if err != nil {
-		return fmt.Errorf("calendar: failed to parse embedded events.yaml: %w", err)
+		return nil, fmt.Errorf("calendar: failed to parse embedded events.yaml: %w", err)
 	}
 
 	all := defaults
@@ -93,20 +91,11 @@ func Load(files []string) error {
 		all = append(all, events...)
 	}
 
-	sort.Sort(eventList(all))
-	sortedEvents = all
+	sort.SliceStable(all, func(i, j int) bool {
+		return all[i].StartsAt.Before(all[j].StartsAt)
+	})
 
-	return nil
-}
-
-func GetNextEvent() *Event {
-	for i := range sortedEvents {
-		if sortedEvents[i].Until().Seconds() >= 0 {
-			return &sortedEvents[i]
-		}
-	}
-
-	return nil
+	return all, nil
 }
 
 type yamlFile struct {
@@ -119,13 +108,13 @@ type yamlEvent struct {
 	Image string `yaml:"image"`
 }
 
-func loadYAMLBytes(data []byte, dir string) (eventList, error) {
+func loadYAMLBytes(data []byte, dir string) (Events, error) {
 	var f yamlFile
 	if err := yaml.Unmarshal(data, &f); err != nil {
 		return nil, err
 	}
 
-	result := make(eventList, 0, len(f.Events))
+	result := make(Events, 0, len(f.Events))
 	for _, ye := range f.Events {
 		startsAt, err := time.Parse(time.RFC3339, ye.Time)
 		if err != nil {
