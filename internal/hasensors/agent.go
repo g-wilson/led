@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"log"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/g-wilson/led/internal/clockstate"
 	"github.com/g-wilson/led/internal/homeassistant"
 )
 
@@ -37,6 +37,7 @@ type SensorState struct {
 
 const (
 	refreshInterval      = 1 * time.Minute
+	areaRefreshInterval  = 60 * time.Minute
 	fetchAreasTimeout    = 15 * time.Second
 	populateCacheTimeout = 30 * time.Second
 )
@@ -47,105 +48,111 @@ type StateProvider interface {
 	RunTemplateAreaSensors(ctx context.Context) ([]homeassistant.AreaSensorsResponse, error)
 }
 
-type Agent struct {
-	ctx       context.Context
-	client    StateProvider
-	entityIDs []string
-
-	mu      sync.RWMutex
-	sensors map[string]SensorState
-	areas   []homeassistant.AreaSensorsResponse
+// Snapshot holds every area that contains a configured sensor, in HA order.
+type Snapshot struct {
+	Areas []AreaSensors
 }
 
+// AreaNames returns the names of all areas in the snapshot.
+func (s Snapshot) AreaNames() []string {
+	names := make([]string, 0, len(s.Areas))
+	for _, a := range s.Areas {
+		names = append(names, a.Area)
+	}
+	return names
+}
+
+// Area returns the named area and its sensors.
+func (s Snapshot) Area(name string) (AreaSensors, bool) {
+	for _, a := range s.Areas {
+		if a.Area == name {
+			return a, true
+		}
+	}
+	return AreaSensors{}, false
+}
+
+// Agent polls configured HA sensors and publishes them grouped by area. Its
+// fields other than store are only touched by the polling goroutine.
+type Agent struct {
+	client    StateProvider
+	entityIDs []string
+	store     clockstate.Store[Snapshot]
+
+	areas   []homeassistant.AreaSensorsResponse
+	sensors map[string]SensorState
+}
+
+// New creates an Agent and starts polling in the background. Area groupings
+// are retried every poll until the first success, then refreshed hourly.
+// Snapshot reports false until areas are known.
 func New(ctx context.Context, client StateProvider, entityIDs []string) (*Agent, error) {
 	if len(entityIDs) == 0 {
 		return nil, fmt.Errorf("at least one entity ID is required")
 	}
 
 	a := &Agent{
-		ctx:       ctx,
 		client:    client,
 		entityIDs: entityIDs,
 		sensors:   make(map[string]SensorState),
 	}
 
-	a.fetchAreas()
-	a.populateCache()
-
-	go func() {
-		ticker := time.NewTicker(refreshInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				a.populateCache()
-			}
-		}
-	}()
+	go a.run(ctx)
 
 	return a, nil
 }
 
-func (a *Agent) populateCache() {
+// Snapshot returns the latest sensors grouped by area, or false before areas are known.
+func (a *Agent) Snapshot() (Snapshot, bool) {
+	return a.store.Snapshot()
+}
+
+func (a *Agent) run(ctx context.Context) {
+	var areasFetchedAt time.Time
+
+	for {
+		if areasFetchedAt.IsZero() || time.Since(areasFetchedAt) >= areaRefreshInterval {
+			if a.fetchAreas(ctx) {
+				areasFetchedAt = time.Now()
+			}
+		}
+
+		if !areasFetchedAt.IsZero() {
+			a.populateCache(ctx)
+			a.publish()
+		}
+
+		timer := time.NewTimer(refreshInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+func (a *Agent) populateCache(ctx context.Context) {
 	log.Println("fetching HA sensors")
 
-	ctx, cancel := context.WithTimeout(a.ctx, populateCacheTimeout)
+	ctx, cancel := context.WithTimeout(ctx, populateCacheTimeout)
 	defer cancel()
 
-	for _, entityID := range a.entityIDs {
-		resp, err := a.client.GetState(ctx, entityID)
-		if err != nil {
-			log.Printf("error fetching HA sensor %s: %v", entityID, err)
-			continue
-		}
-
-		a.mu.Lock()
-		a.sensors[entityID] = toDomain(entityID, resp)
-		a.mu.Unlock()
-	}
-}
-
-func (a *Agent) GetSensor(entityID string) (SensorState, bool) {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-
-	s, ok := a.sensors[entityID]
-	return s, ok
-}
-
-func (a *Agent) GetAllSensors() []SensorState {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-
-	out := make([]SensorState, 0, len(a.sensors))
-	for _, s := range a.sensors {
-		out = append(out, s)
-	}
-
-	return out
-}
-
-func (a *Agent) GetAreas() []string {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-
-	areas := make([]string, 0, len(a.areas))
 	for _, ag := range a.areas {
-		areas = append(areas, ag.Area)
+		for _, entityID := range ag.Entities {
+			resp, err := a.client.GetState(ctx, entityID)
+			if err != nil {
+				log.Printf("error fetching HA sensor %s: %v", entityID, err)
+				continue
+			}
+			a.sensors[entityID] = toDomain(entityID, resp)
+		}
 	}
-	return areas
 }
 
-func (a *Agent) GetArea(area string) (AreaSensors, bool) {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-
+func (a *Agent) publish() {
+	areas := make([]AreaSensors, 0, len(a.areas))
 	for _, ag := range a.areas {
-		if ag.Area != area {
-			continue
-		}
 		as := AreaSensors{
 			Area:    ag.Area,
 			Sensors: make([]SensorState, 0, len(ag.Entities)),
@@ -155,32 +162,31 @@ func (a *Agent) GetArea(area string) (AreaSensors, bool) {
 				as.Sensors = append(as.Sensors, s)
 			}
 		}
-		return as, true
+		areas = append(areas, as)
 	}
 
-	return AreaSensors{}, false
+	a.store.Set(Snapshot{Areas: areas})
 }
 
-func (a *Agent) fetchAreas() {
+// fetchAreas refreshes area groupings from the full configured entity list,
+// so sensors missing from an area at one fetch are picked up at the next.
+func (a *Agent) fetchAreas(ctx context.Context) bool {
 	log.Println("fetching HA area groupings")
 
-	ctx, cancel := context.WithTimeout(a.ctx, fetchAreasTimeout)
+	ctx, cancel := context.WithTimeout(ctx, fetchAreasTimeout)
 	defer cancel()
 
 	allAreas, err := a.client.RunTemplateAreaSensors(ctx)
 	if err != nil {
 		log.Printf("error fetching HA areas: %v", err)
-		return
+		return false
 	}
 
-	// Build a set of configured entity IDs for fast lookup
 	configured := make(map[string]bool, len(a.entityIDs))
 	for _, id := range a.entityIDs {
 		configured[id] = true
 	}
 
-	// Filter each area's entities to only those in our configured list,
-	// tracking which configured entities were found in an area.
 	assigned := make(map[string]bool)
 	var filtered []homeassistant.AreaSensorsResponse
 
@@ -200,21 +206,15 @@ func (a *Agent) fetchAreas() {
 		}
 	}
 
-	// Log an error for each configured entity not found in any area and
-	// exclude it from future polling.
-	var validIDs []string
 	for _, id := range a.entityIDs {
-		if assigned[id] {
-			validIDs = append(validIDs, id)
-		} else {
-			log.Printf("HA sensor %s not found in any area, skipping", id)
+		if !assigned[id] {
+			log.Printf("HA sensor %s not found in any area, skipping until next area refresh", id)
 		}
 	}
 
-	a.mu.Lock()
 	a.areas = filtered
-	a.entityIDs = validIDs
-	a.mu.Unlock()
+
+	return true
 }
 
 // metaAttributes are attribute keys that are excluded from the Measurements

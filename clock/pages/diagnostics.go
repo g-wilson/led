@@ -1,4 +1,4 @@
-package clock
+package pages
 
 import (
 	"fmt"
@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"time"
 
+	"github.com/g-wilson/led/clock/gfx"
 	"github.com/g-wilson/led/internal/diagnostics"
 	"github.com/g-wilson/led/internal/huegradient"
 )
@@ -17,28 +18,44 @@ var (
 	diagRed    = huegradient.Gradient{BaseHue: 26}.Color(0)
 )
 
-var _ page = (*ClockRenderer)(nil).renderDiag
+// Diagnostics shows connectivity health. It only appears when connectivity is unhealthy.
+type Diagnostics struct {
+	p *gfx.Painter
+}
 
-func (r *ClockRenderer) renderDiag(c *image.RGBA) error {
-	status := r.diagnostics.GetStatus()
-	sinceText, sinceColor := diagSinceText(status)
+func NewDiagnostics(p *gfx.Painter) Diagnostics {
+	return Diagnostics{p: p}
+}
+
+func (pg Diagnostics) CanDraw(s *State, now time.Time) bool {
+	status, ok := s.Diagnostics.Snapshot()
+	return ok && status.Unhealthy(now)
+}
+
+func (pg Diagnostics) Draw(c *image.RGBA, s *State, now time.Time) error {
+	status, ok := s.Diagnostics.Snapshot()
+	if !ok {
+		return nil
+	}
+
+	sinceText, sinceColor := diagSinceText(status, now)
 	pingText, pingColor := diagPingText(status)
 
-	r.addText(c, image.Point{X: 1, Y: 10}, sinceText, sinceColor)
-	r.addText(c, image.Point{X: 1, Y: 18}, pingText, pingColor)
+	pg.p.Text(c, image.Point{X: 1, Y: 10}, sinceText, sinceColor)
+	pg.p.Text(c, image.Point{X: 1, Y: 18}, pingText, pingColor)
 
 	return nil
 }
 
-func diagSinceText(status diagnostics.Status) (string, color.RGBA) {
+func diagSinceText(status diagnostics.Status, now time.Time) (string, color.RGBA) {
 	if status.LastHealthyAt.IsZero() {
 		return "Last ok never", diagRed
 	}
 
-	since := time.Since(status.LastHealthyAt)
+	since := now.Sub(status.LastHealthyAt)
 	sinceText := fmt.Sprintf("Last ok %s", formatShortDuration(since))
 
-	if status.IsStale(time.Now()) {
+	if status.IsStale(now) {
 		return sinceText, diagRed
 	}
 
