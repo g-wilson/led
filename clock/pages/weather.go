@@ -39,7 +39,7 @@ func (pg Today) CanDraw(s *State, _ time.Time) bool {
 	return hasWeather(s)
 }
 
-func (pg Today) Draw(c *image.RGBA, s *State, _ time.Time) error {
+func (pg Today) Draw(c *image.RGBA, s *State, _ Frame) error {
 	w, ok := s.Weather.Snapshot()
 	if !ok {
 		return nil
@@ -62,7 +62,7 @@ func (pg Tomorrow) CanDraw(s *State, _ time.Time) bool {
 	return hasWeather(s)
 }
 
-func (pg Tomorrow) Draw(c *image.RGBA, s *State, _ time.Time) error {
+func (pg Tomorrow) Draw(c *image.RGBA, s *State, _ Frame) error {
 	w, ok := s.Weather.Snapshot()
 	if !ok {
 		return nil
@@ -85,7 +85,7 @@ func (pg Daylight) CanDraw(s *State, _ time.Time) bool {
 	return hasWeather(s)
 }
 
-func (pg Daylight) Draw(c *image.RGBA, s *State, _ time.Time) error {
+func (pg Daylight) Draw(c *image.RGBA, s *State, _ Frame) error {
 	tw, ok := s.Weather.Snapshot()
 	if !ok {
 		return nil

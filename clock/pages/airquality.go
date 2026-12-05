@@ -23,7 +23,7 @@ func (pg AirQuality) CanDraw(s *State, _ time.Time) bool {
 	return ok
 }
 
-func (pg AirQuality) Draw(c *image.RGBA, s *State, _ time.Time) error {
+func (pg AirQuality) Draw(c *image.RGBA, s *State, _ Frame) error {
 	air, ok := s.AirQuality.Snapshot()
 	if !ok {
 		return nil

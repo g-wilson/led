@@ -48,7 +48,7 @@ func main() {
 
 	fs := framestreamer.New(framestreamer.Params{
 		Bounds:      c.Bounds(),
-		FrametimeMs: framestreamer.OneFPS,
+		FrametimeMs: framestreamer.EightFPS,
 		Renderer:    clockApp,
 	})
 

@@ -52,7 +52,7 @@ func (r *ClockRenderer) DrawFrame(c *image.RGBA) error {
 
 	draw.Draw(c, c.Bounds(), &image.Uniform{color.Black}, image.Point{}, draw.Src)
 
-	page, blank := r.scheduler.Current(now)
+	page, started, blank := r.scheduler.Current(now)
 	if blank {
 		return nil
 	}
@@ -63,5 +63,5 @@ func (r *ClockRenderer) DrawFrame(c *image.RGBA) error {
 		return nil
 	}
 
-	return page.Draw(c, r.state, now)
+	return page.Draw(c, r.state, pages.Frame{Now: now, Elapsed: now.Sub(started)})
 }

@@ -19,8 +19,8 @@ func page(name string) stubPage {
 	return stubPage{name: name, canDraw: &yes}
 }
 
-func (p stubPage) CanDraw(*pages.State, time.Time) bool            { return *p.canDraw }
-func (p stubPage) Draw(*image.RGBA, *pages.State, time.Time) error { return nil }
+func (p stubPage) CanDraw(*pages.State, time.Time) bool              { return *p.canDraw }
+func (p stubPage) Draw(*image.RGBA, *pages.State, pages.Frame) error { return nil }
 
 func rotation(name string, slots ...clock.Slot) clock.Rule {
 	return func(*pages.State, time.Time) (clock.Rotation, bool) {
@@ -50,7 +50,7 @@ func expect(t *testing.T, s *clock.Scheduler, t0 time.Time, steps ...step) {
 	t.Helper()
 	for _, st := range steps {
 		got := ""
-		if p, _ := s.Current(t0.Add(st.at)); p != nil {
+		if p, _, _ := s.Current(t0.Add(st.at)); p != nil {
 			got = p.(stubPage).name
 		}
 		if got != st.want {
@@ -119,7 +119,7 @@ func TestSchedulerAllSkippedShowsNoPageAndRetries(t *testing.T) {
 		rotation("default", slot(stubPage{name: "a", canDraw: &ready}, 5*time.Second)),
 	})
 
-	p, blank := s.Current(t0)
+	p, _, blank := s.Current(t0)
 	if p != nil || blank {
 		t.Fatalf("got (%v, %v), want (nil, false)", p, blank)
 	}
@@ -138,7 +138,7 @@ func TestSchedulerBlankRotation(t *testing.T) {
 		},
 	})
 
-	p, blank := s.Current(t0)
+	p, _, blank := s.Current(t0)
 	if p != nil || !blank {
 		t.Fatalf("got (%v, %v), want (nil, true)", p, blank)
 	}
@@ -156,4 +156,23 @@ func TestSchedulerWrapsWhenSlotListShrinks(t *testing.T) {
 
 	slots = slots[:2]
 	expect(t, s, t0, step{3 * time.Second, "b"})
+}
+
+func TestSchedulerReportsWhenSlotStarted(t *testing.T) {
+	s := clock.NewScheduler(&pages.State{}, []clock.Rule{
+		rotation("default", slot(page("a"), 5*time.Second), slot(page("b"), 5*time.Second)),
+	})
+
+	for _, tt := range []struct {
+		at, want time.Duration
+	}{
+		{0, 0},
+		{3 * time.Second, 0},
+		{6 * time.Second, 6 * time.Second}, // b came on at the first frame after a ended
+		{9 * time.Second, 6 * time.Second},
+	} {
+		if _, started, _ := s.Current(t0.Add(tt.at)); !started.Equal(t0.Add(tt.want)) {
+			t.Fatalf("at +%s: started at +%s, want +%s", tt.at, started.Sub(t0), tt.want)
+		}
+	}
 }

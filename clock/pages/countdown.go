@@ -31,7 +31,8 @@ func (pg Countdown) CanDraw(s *State, now time.Time) bool {
 	return ok
 }
 
-func (pg Countdown) Draw(c *image.RGBA, s *State, now time.Time) error {
+func (pg Countdown) Draw(c *image.RGBA, s *State, f Frame) error {
+	now := f.Now
 	event, ok := nextEvent(s, now)
 	if !ok {
 		return nil

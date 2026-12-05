@@ -33,5 +33,12 @@ type Page interface {
 	// checked once at the start of each slot.
 	CanDraw(s *State, now time.Time) bool
 	// Draw renders the page. It must cope with state disappearing after CanDraw.
-	Draw(c *image.RGBA, s *State, now time.Time) error
+	Draw(c *image.RGBA, s *State, f Frame) error
+}
+
+// Frame is the timing of the frame being drawn.
+type Frame struct {
+	Now time.Time
+	// Elapsed is the time since the page came on screen, for animation.
+	Elapsed time.Duration
 }

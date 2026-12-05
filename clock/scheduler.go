@@ -36,6 +36,7 @@ type Scheduler struct {
 
 	rotation Rotation
 	index    int // -1 when no slot is active
+	started  time.Time
 	until    time.Time
 }
 
@@ -48,18 +49,18 @@ func NewScheduler(state *pages.State, rules []Rule) *Scheduler {
 	}
 }
 
-// Current returns the page to draw at now, or nil if there is none, and
-// whether the display should be blank.
-func (s *Scheduler) Current(now time.Time) (pages.Page, bool) {
+// Current returns the page to draw at now, or nil if there is none, when
+// that page came on screen, and whether the display should be blank.
+func (s *Scheduler) Current(now time.Time) (pages.Page, time.Time, bool) {
 	if s.until.IsZero() || !now.Before(s.until) {
 		s.advance(now)
 	}
 
 	if s.index < 0 {
-		return nil, s.rotation.Blank
+		return nil, s.started, s.rotation.Blank
 	}
 
-	return s.rotation.Slots[s.index].Page, false
+	return s.rotation.Slots[s.index].Page, s.started, false
 }
 
 func (s *Scheduler) advance(now time.Time) {
@@ -77,12 +78,14 @@ func (s *Scheduler) advance(now time.Time) {
 		slot := next.Slots[idx]
 		if slot.Page.CanDraw(s.state, now) {
 			s.index = idx
+			s.started = now
 			s.until = now.Add(slot.Duration)
 			return
 		}
 	}
 
 	s.index = -1
+	s.started = now
 	s.until = now.Add(retryInterval)
 }
 
